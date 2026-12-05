@@ -91,6 +91,10 @@ jobs:
           fi
 
       - name: upload semgrep SARIF
+        # SARIF upload needs GitHub Advanced Security (public repo, or private + GHAS).
+        # Not available on private free-plan repos -> never fail the gate on it; findings
+        # still gate through the scanner's own exit code.
+        continue-on-error: true
         if: always() && hashFiles('semgrep.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
@@ -148,6 +152,10 @@ jobs:
           ignore-unfixed: true
 
       - name: upload trivy SARIF
+        # SARIF upload needs GitHub Advanced Security (public repo, or private + GHAS).
+        # Not available on private free-plan repos -> never fail the gate on it; findings
+        # still gate through the scanner's own exit code.
+        continue-on-error: true
         if: always() && hashFiles('trivy.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
