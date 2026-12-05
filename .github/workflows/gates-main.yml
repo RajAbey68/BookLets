@@ -13,6 +13,10 @@ on:
     branches:
       - main
       - master
+  schedule:
+    # Mondays 04:00 UTC: full, UNBASELINED scan. Report only - this exists so legacy debt has a
+    # number and a trend instead of being invisible behind the new-findings-only PR gate.
+    - cron: '0 4 * * 1'
   workflow_dispatch:
 
 permissions:
