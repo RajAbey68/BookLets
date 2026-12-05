@@ -1,0 +1,167 @@
+name: gates-main
+# Gate of record for main. Installed by ~/workspace/gates/rollout.sh — edit the template, not this copy.
+#
+# Policy (new-findings-only):
+#   pull_request -> GATES: semgrep baseline vs base SHA, linters on changed files, gitleaks on the
+#                   diff range. Any finding fails the check.
+#   push to main -> REPORT ONLY: full scans, SARIF uploaded, never fails the build (legacy debt is
+#                   tracked in the Code scanning tab instead of blocking every merge).
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: read
+
+concurrency:
+  group: gates-main-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates-full:
+    name: gates-full
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SEMGREP_VERSION: "1.188.0"
+      RUFF_VERSION: "0.17.6"
+      BIOME_VERSION: "2.6.10"
+      GITLEAKS_VERSION: "8.30.1"
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      IS_PR: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout (full history for baseline + secret diffs)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install scanner CLIs
+        run: |
+          python -m pip install --quiet --upgrade pip pipx
+          pipx install "semgrep==${SEMGREP_VERSION}"
+          pipx install "ruff==${RUFF_VERSION}"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+
+      - name: Detect languages and changed files
+        id: detect
+        run: |
+          git fetch --quiet origin main 2>/dev/null || git fetch --quiet origin master 2>/dev/null || true
+          if [ "$IS_PR" = "true" ] && [ -n "$BASE_SHA" ]; then
+            git diff --name-only "$BASE_SHA"...HEAD > changed.txt || true
+          else
+            git ls-files > changed.txt
+          fi
+          echo "changed=$(wc -l < changed.txt | tr -d ' ')"
+          {
+            echo "py=$(grep -c '\.py$' changed.txt || true)"
+            echo "js=$(grep -cE '\.(js|jsx|ts|tsx|mjs|cjs)$' changed.txt || true)"
+            echo "sh=$(grep -c '\.sh$' changed.txt || true)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: semgrep
+        run: |
+          CONFIGS=(--config p/default)
+          [ -d .semgrep ] && CONFIGS+=(--config .semgrep)
+          if [ "$IS_PR" = "true" ] && [ -n "$BASE_SHA" ]; then
+            echo "::group::semgrep baseline diff vs $BASE_SHA"
+            semgrep scan "${CONFIGS[@]}" --metrics=off --quiet --sarif --output semgrep.sarif \
+              --baseline-commit "$BASE_SHA" --error --severity ERROR .
+            echo "::endgroup::"
+          else
+            echo "::group::semgrep full (report only)"
+            semgrep scan "${CONFIGS[@]}" --metrics=off --quiet --sarif --output semgrep.sarif \
+              --severity ERROR . || echo "legacy findings reported, not gating"
+            echo "::endgroup::"
+          fi
+
+      - name: upload semgrep SARIF
+        if: always() && hashFiles('semgrep.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+      - name: ruff (changed files on PR, repo on main)
+        if: steps.detect.outputs.py != '0'
+        run: |
+          if [ "$IS_PR" = "true" ]; then
+            mapfile -t files < <(grep '\.py$' changed.txt)
+            [ ${#files[@]} -eq 0 ] && { echo "no changed python files"; exit 0; }
+            ruff check --output-format concise "${files[@]}"
+          else
+            ruff check --output-format concise --exclude node_modules --exclude .venv --exclude .next . \
+              || echo "legacy findings reported, not gating"
+          fi
+
+      - name: biome (changed files on PR, repo on main)
+        if: steps.detect.outputs.js != '0'
+        run: |
+          npm install --global "@biomejs/biome@${BIOME_VERSION}"
+          BIOME_ARGS=(--max-diagnostics=200 --vcs-enabled=true --vcs-client-kind=git --vcs-use-ignore-file=true)
+          if [ "$IS_PR" = "true" ]; then
+            mapfile -t files < <(grep -E '\.(js|jsx|ts|tsx|mjs|cjs)$' changed.txt | grep -v -E '(^|/)(node_modules|dist|build|\.next|coverage)/')
+            [ ${#files[@]} -eq 0 ] && { echo "no changed js/ts files"; exit 0; }
+            biome lint "${BIOME_ARGS[@]}" "${files[@]}"
+          else
+            biome lint "${BIOME_ARGS[@]}" . || echo "legacy findings reported, not gating"
+          fi
+
+      - name: shellcheck (changed files on PR, repo on main)
+        if: steps.detect.outputs.sh != '0'
+        run: |
+          if [ "$IS_PR" = "true" ]; then
+            mapfile -t files < <(grep '\.sh$' changed.txt | grep -v -E '(^|/)(node_modules|\.husky|vendor)/')
+            [ ${#files[@]} -eq 0 ] && { echo "no changed shell files"; exit 0; }
+            shellcheck -S warning -e SC2148 -x "${files[@]}"
+          else
+            mapfile -t files < <(git ls-files '*.sh' | grep -v -E '(^|/)(node_modules|\.husky|vendor)/' | head -300)
+            [ ${#files[@]} -eq 0 ] && exit 0
+            shellcheck -S warning -e SC2148 -x "${files[@]}" || echo "legacy findings reported, not gating"
+          fi
+
+      - name: trivy (vuln, secret, misconfig)
+        uses: aquasecurity/trivy-action@0.32.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          format: sarif
+          output: trivy.sarif
+          exit-code: "0"
+          ignore-unfixed: true
+
+      - name: upload trivy SARIF
+        if: always() && hashFiles('trivy.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy.sarif
+          category: trivy
+
+      - name: gitleaks (PR range gates, main reports)
+        run: |
+          RANGE=""
+          if [ "$IS_PR" = "true" ] && [ -n "$BASE_SHA" ]; then
+            RANGE="--log-opts=$BASE_SHA..HEAD"
+          fi
+          if [ -z "$RANGE" ]; then
+            gitleaks detect --source . --redact --no-banner -v || echo "legacy secrets reported, not gating"
+          else
+            gitleaks detect --source . --redact --no-banner -v "$RANGE" --exit-code 1
+          fi
