@@ -1,0 +1,85 @@
+# Local invariant rules — things generic rule packs do not know about this estate.
+# Run: semgrep scan --config ~/workspace/gates/semgrep --error --metrics=off .
+rules:
+  - id: invariant-secret-in-public-env
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: "A secret-looking value is exposed through a NEXT_PUBLIC_ / VITE_ / REACT_APP_ variable. Those prefixes are inlined into the browser bundle. Move it server-side."
+    pattern-regex: "(process\\.env\\.NEXT_PUBLIC_|import\\.meta\\.env\\.VITE_|process\\.env\\.REACT_APP_)[A-Za-z0-9_]*(SECRET|PRIVATE|SERVICE_ROLE|PASSWORD|TOKEN|API_KEY|ACCESS_KEY|CREDENTIAL)[A-Za-z0-9_]*"
+
+  - id: invariant-supabase-service-role-client-side
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: "Service-role key referenced here. Confirm this module is server-only (route handler / server action / script) and never imported from a client component — the service role bypasses RLS."
+    patterns:
+      - pattern: createClient($URL, $KEY, ...)
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: "(?i).*(SERVICE_ROLE|service_role).*"
+      - pattern-not-inside: |
+          $F = async (...) => { ... }
+
+  - id: invariant-price-from-request-body
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: "A price/amount field is read straight from the request body. Money values must be derived server-side from the catalogue (Black-Friday bug class)."
+    patterns:
+      - pattern-either:
+          - pattern: |
+              { ..., $FIELD: $REQ.body.$F, ... }
+          - pattern: |
+              { ..., $FIELD: $REQ.body?.[$F], ... }
+      - metavariable-regex:
+          metavariable: $FIELD
+          regex: "(?i).*(price|amount|total|cost|rate|fee).*"
+
+  - id: invariant-child-process-interpolated
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: "Shell command built by interpolation — command injection. Use execFile/spawn with an argument array and shell disabled."
+    pattern-either:
+      - pattern: exec(`...${...}...`, ...)
+      - pattern: exec($CMD + $ARG, ...)
+      - pattern: execSync(`...${...}...`, ...)
+      - pattern: execSync($CMD + $ARG, ...)
+      - pattern: "spawn($CMD, ..., {shell: true, ...})"
+
+  - id: invariant-python-subprocess-shell
+    languages: [python]
+    severity: ERROR
+    message: "subprocess with shell=True, or os.system/os.popen — command injection risk."
+    pattern-either:
+      - pattern: subprocess.$F(..., shell=True, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+
+  - id: invariant-python-tls-verify-off
+    languages: [python]
+    severity: ERROR
+    message: "TLS certificate verification disabled."
+    pattern-either:
+      - pattern: requests.$M(..., verify=False, ...)
+      - pattern: $S.get(..., verify=False, ...)
+      - pattern: $S.post(..., verify=False, ...)
+      - pattern: urllib3.disable_warnings(...)
+
+  - id: invariant-hardcoded-cloud-key
+    languages: [generic]
+    severity: ERROR
+    message: "Hardcoded credential shape detected in source (cloud key, API key, bot token or PEM private key)."
+    pattern-regex: "(AKIA[0-9A-Z]{16}|sk-(live|proj)-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----[A-Za-z0-9+/=]{40,})"
+
+  - id: invariant-hardcoded-jwt
+    languages: [generic]
+    severity: WARNING
+    message: "JWT-shaped literal in source. Supabase anon/publishable keys are public by design but should come from env; a service_role key here means rotate immediately."
+    pattern-regex: "eyJhbGciOi[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}"
+
+  - id: invariant-eval-user-input
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: "eval / new Function applied to request-derived data."
+    pattern-either:
+      - pattern: eval($REQ.body.$X)
+      - pattern: eval($REQ.query.$X)
+      - pattern: new Function($REQ.body.$X)

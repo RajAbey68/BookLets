@@ -1,0 +1,33 @@
+# Repo-local hooks. Installed by ~/workspace/gates/rollout.sh — keep portable:
+# no absolute paths, no machine-specific tools beyond `semgrep` on PATH.
+# Heavy gates (p/default, trivy, full-history secret scan) belong in CI: .github/workflows/gates-main.yml
+# pre-commit only: a pre-push hook would gate on whole-repo legacy debt and block pushes unfairly.
+default_install_hook_types: [pre-commit]
+fail_fast: false
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.14.5
+    hooks:
+      - id: ruff
+        args: [--fix, --exit-non-zero-on-fix]
+        types_or: [python, pyi]
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+        args: [-S, warning, -e, SC2148]
+
+  - repo: local
+    hooks:
+      - id: semgrep-invariants
+        name: semgrep invariants (.semgrep/)
+        entry: semgrep scan --config .semgrep --error --severity ERROR --metrics=off --quiet --exclude node_modules --exclude .venv --exclude .next --exclude dist --exclude build .
+        language: system
+        pass_filenames: false
+        always_run: true
