@@ -88,12 +88,20 @@ jobs:
             echo "::endgroup::"
           fi
 
-      - name: upload semgrep SARIF
-        # SARIF upload needs GitHub Advanced Security (public repo, or private + GHAS).
-        # Not available on private free-plan repos -> never fail the gate on it; findings
-        # still gate through the scanner's own exit code.
-        continue-on-error: true
+      - name: keep semgrep SARIF as a build artifact (works without GHAS)
         if: always() && hashFiles('semgrep.sarif') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sarif-semgrep
+          path: semgrep.sarif
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: upload semgrep SARIF to Code scanning
+        # Code scanning requires GHAS: free on public repos, paid on private. On a private repo the
+        # API call can hang for minutes before failing, so do not attempt it there - the artifact
+        # step above still keeps the results and the scanner's exit code still gates the build.
+        if: always() && github.event.repository.visibility == 'public' && hashFiles('semgrep.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: semgrep.sarif
@@ -149,12 +157,20 @@ jobs:
           exit-code: "0"
           ignore-unfixed: true
 
-      - name: upload trivy SARIF
-        # SARIF upload needs GitHub Advanced Security (public repo, or private + GHAS).
-        # Not available on private free-plan repos -> never fail the gate on it; findings
-        # still gate through the scanner's own exit code.
-        continue-on-error: true
+      - name: keep trivy SARIF as a build artifact (works without GHAS)
         if: always() && hashFiles('trivy.sarif') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sarif-trivy
+          path: trivy.sarif
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: upload trivy SARIF to Code scanning
+        # Code scanning requires GHAS: free on public repos, paid on private. On a private repo the
+        # API call can hang for minutes before failing, so do not attempt it there - the artifact
+        # step above still keeps the results and the scanner's exit code still gates the build.
+        if: always() && github.event.repository.visibility == 'public' && hashFiles('trivy.sarif') != ''
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: trivy.sarif
