@@ -7,10 +7,8 @@ name: gates-main
 #   push to main -> REPORT ONLY: full scans, SARIF uploaded, never fails the build (legacy debt is
 #                   tracked in the Code scanning tab instead of blocking every merge).
 on:
+  # every PR (a PR into a release/integration branch must be gated too), pushes only to trunk
   pull_request:
-    branches:
-      - main
-      - master
   push:
     branches:
       - main
