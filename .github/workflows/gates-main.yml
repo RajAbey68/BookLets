@@ -106,7 +106,7 @@ jobs:
         # API call can hang for minutes before failing, so do not attempt it there - the artifact
         # step above still keeps the results and the scanner's exit code still gates the build.
         if: always() && github.event.repository.visibility == 'public' && hashFiles('semgrep.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: semgrep.sarif
           category: semgrep
@@ -175,7 +175,7 @@ jobs:
         # API call can hang for minutes before failing, so do not attempt it there - the artifact
         # step above still keeps the results and the scanner's exit code still gates the build.
         if: always() && github.event.repository.visibility == 'public' && hashFiles('trivy.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: trivy.sarif
           category: trivy
